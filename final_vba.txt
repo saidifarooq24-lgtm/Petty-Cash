@@ -1,0 +1,222 @@
+'--- MODULE: Module_Main ---
+Sub SaveTransaction()
+    Dim dataSheet As Worksheet, entrySheet As Worksheet, settingsSheet As Worksheet
+    Dim entryRow As Long, lastDataRow As Long, newRow As Long, startRow As Long, lastRow As Long
+    Dim lastBalance As Double, newBalance As Double, amount As Double
+
+    Set dataSheet = ThisWorkbook.Sheets("Data")
+    Set entrySheet = ThisWorkbook.Sheets("Data Entry")
+    Set settingsSheet = ThisWorkbook.Sheets("Settings")
+
+    startRow = 2 ' Header is in row 1
+    lastRow = entrySheet.Cells(entrySheet.Rows.Count, "A").End(xlUp).Row
+
+    If lastRow < startRow Then
+        MsgBox "No transaction data to save.", vbInformation
+        Exit Sub
+    End If
+
+    For entryRow = startRow To lastRow
+        ' Validation for each row
+        If IsEmpty(entrySheet.Cells(entryRow, 1).Value) Or IsEmpty(entrySheet.Cells(entryRow, 2).Value) Or IsEmpty(entrySheet.Cells(entryRow, 3).Value) Or IsEmpty(entrySheet.Cells(entryRow, 4).Value) Then
+            MsgBox "Please fill in all required fields (Date, Type, Category, Amount) in row " & entryRow, vbCritical
+            Exit Sub
+        End If
+
+        ' --- Get Last Balance ---
+        lastDataRow = dataSheet.Cells(dataSheet.Rows.Count, "H").End(xlUp).Row
+        If lastDataRow = 1 Then
+            lastBalance = settingsSheet.Cells(1, 2).Value ' Opening Balance
+        Else
+            lastBalance = dataSheet.Cells(lastDataRow, 8).Value
+        End If
+
+        ' --- Calculate New Balance ---
+        amount = entrySheet.Cells(entryRow, 4).Value
+        If entrySheet.Cells(entryRow, 2).Value = "Cash Out" Then
+            newBalance = lastBalance - amount
+        Else
+            newBalance = lastBalance + amount
+        End If
+
+        ' --- Write to Data Sheet ---
+        newRow = lastDataRow + 1
+        dataSheet.Cells(newRow, 1).Value = entrySheet.Cells(entryRow, 1).Value ' Date
+        dataSheet.Cells(newRow, 2).Value = entrySheet.Cells(entryRow, 2).Value ' Type
+        dataSheet.Cells(newRow, 3).Value = entrySheet.Cells(entryRow, 3).Value ' Category
+        dataSheet.Cells(newRow, 4).Value = entrySheet.Cells(entryRow, 5).Value ' Description
+        dataSheet.Cells(newRow, 5).Value = entrySheet.Cells(entryRow, 6).Value ' Paid To/From
+        dataSheet.Cells(newRow, 6).Value = entrySheet.Cells(entryRow, 7).Value ' Reference
+        dataSheet.Cells(newRow, 7).Value = amount
+        dataSheet.Cells(newRow, 8).Value = newBalance
+    Next entryRow
+
+    ' --- Clear Entry Rows ---
+    entrySheet.Range("A" & startRow & ":G" & lastRow).ClearContents
+
+    ' --- Alerts ---
+    If newBalance < 0 Then
+        MsgBox "Warning: The petty cash balance is now negative!", vbExclamation
+    ElseIf newBalance < (settingsSheet.Cells(1, 2).Value * 0.2) Then
+        MsgBox "Info: The petty cash balance is low.", vbInformation
+    End If
+
+    MsgBox "All transactions saved successfully!", vbInformation
+    UpdateDashboard
+End Sub
+
+Sub GoToDataEntry()
+    ThisWorkbook.Sheets("Data Entry").Activate
+End Sub
+
+Sub UpdateDashboard()
+    Dim dataSheet As Worksheet, dashboardSheet As Worksheet
+    Dim lastRow As Long
+
+    Set dataSheet = ThisWorkbook.Sheets("Data")
+    Set dashboardSheet = ThisWorkbook.Sheets("Dashboard")
+    On Error Resume Next
+    lastRow = dataSheet.Cells(dataSheet.Rows.Count, "A").End(xlUp).Row
+    On Error GoTo 0
+
+    If lastRow > 1 Then
+        dashboardSheet.Shapes("Total Cash Received").TextFrame.Characters.Text = Format(Application.WorksheetFunction.SumIf(dataSheet.Range("B2:B" & lastRow), "Cash In", dataSheet.Range("G2:G" & lastRow)), "0.00")
+        dashboardSheet.Shapes("Total Cash Spent").TextFrame.Characters.Text = Format(Application.WorksheetFunction.SumIf(dataSheet.Range("B2:B" & lastRow), "Cash Out", dataSheet.Range("G2:G" & lastRow)), "0.00")
+        dashboardSheet.Shapes("Current Balance").TextFrame.Characters.Text = Format(dataSheet.Cells(lastRow, 8).Value, "0.00")
+        dashboardSheet.Shapes("Transactions This Month").TextFrame.Characters.Text = Application.WorksheetFunction.CountIfs(dataSheet.Range("A2:A" & lastRow), ">=" & DateSerial(Year(Date), Month(Date), 1), dataSheet.Range("A2:A" & lastRow), "<=" & DateSerial(Year(Date), Month(Date) + 1, 0))
+    End If
+End Sub
+
+Sub CheckBalance()
+    Dim lastBalance As Double
+    Dim lastRow As Long
+    lastRow = ThisWorkbook.Sheets("Data").Cells(ThisWorkbook.Sheets("Data").Rows.Count, "H").End(xlUp).Row
+    If lastRow > 1 Then
+        lastBalance = ThisWorkbook.Sheets("Data").Cells(lastRow, 8).Value
+    Else
+        lastBalance = ThisWorkbook.Sheets("Settings").Cells(1, 2).Value
+    End If
+    MsgBox "Current Balance: " & Format(lastBalance, "0.00"), vbInformation
+End Sub
+
+Sub ExportToPDF()
+    On Error Resume Next
+    ThisWorkbook.Sheets("Reports").ExportAsFixedFormat Type:=xlTypePDF, Filename:=ThisWorkbook.Path & "\PettyCash_Report_" & Format(Date, "YYYY-MM-DD") & ".pdf"
+    If Err.Number = 0 Then
+        MsgBox "Report exported to PDF successfully!", vbInformation
+    Else
+        MsgBox "Could not export to PDF. Error: " & Err.Description, vbCritical
+    End If
+    On Error GoTo 0
+End Sub
+
+Sub LockMonth()
+    ThisWorkbook.Sheets("Data").Protect Password:="admin", UserInterfaceOnly:=True
+    MsgBox "Data sheet has been locked for the month.", vbInformation
+End Sub
+
+Sub BackupData()
+    On Error Resume Next
+    Dim backupPath As String
+    backupPath = ThisWorkbook.Path & "\NjiraImpact_PettyCash_Backups"
+    If Dir(backupPath, vbDirectory) = "" Then MkDir backupPath
+    ThisWorkbook.SaveCopyAs Filename:=backupPath & "\Backup_" & Format(Date, "YYYY-MM-DD") & "_" & Format(Time, "HHMMSS") & ".xlsm"
+    If Err.Number = 0 Then
+        MsgBox "Backup created successfully in the 'NjiraImpact_PettyCash_Backups' folder.", vbInformation
+    Else
+        MsgBox "Could not create backup. Error: " & Err.Description, vbCritical
+    End If
+    On Error GoTo 0
+End Sub
+
+'--- MODULE: Module_Report ---
+Sub ViewTransactions()
+    ThisWorkbook.Sheets("Data").Visible = xlSheetVisible
+    ThisWorkbook.Sheets("Data").Activate
+End Sub
+
+Sub GenerateReport(ByVal reportType As String)
+    Dim dataSheet As Worksheet, reportSheet As Worksheet
+    Dim lastRow As Long, i As Long, reportRow As Long
+    Dim startDate As Date, endDate As Date
+
+    Set dataSheet = ThisWorkbook.Sheets("Data")
+    Set reportSheet = ThisWorkbook.Sheets("Reports")
+
+    reportSheet.Cells.ClearContents
+    reportSheet.Cells(1, 1).Value = reportType & " Report"
+
+    Select Case reportType
+        Case "Daily"
+            startDate = Date: endDate = Date
+        Case "Weekly"
+            startDate = Date - Weekday(Date) + 1: endDate = startDate + 6
+        Case "Monthly"
+            startDate = DateSerial(Year(Date), Month(Date), 1): endDate = DateSerial(Year(Date), Month(Date) + 1, 0)
+    End Select
+
+    reportRow = 2
+    reportSheet.Range("A" & reportRow & ":H" & reportRow).Value = dataSheet.Range("A1:H1").Value
+    lastRow = dataSheet.Cells(dataSheet.Rows.Count, "A").End(xlUp).Row
+
+    For i = 2 To lastRow
+        If CDate(dataSheet.Cells(i, 1).Value) >= startDate And CDate(dataSheet.Cells(i, 1).Value) <= endDate Then
+            reportRow = reportRow + 1
+            reportSheet.Range("A" & reportRow & ":H" & reportRow).Value = dataSheet.Range("A" & i & ":H" & i).Value
+        End If
+    Next i
+
+    reportSheet.Cells(reportRow + 2, 1).Value = "Total Cash In:": reportSheet.Cells(reportRow + 2, 2).Formula = "=SUMIF(B3:B" & reportRow & ", ""Cash In"", G3:G" & reportRow & ")"
+    reportSheet.Cells(reportRow + 3, 1).Value = "Total Cash Out:": reportSheet.Cells(reportRow + 3, 2).Formula = "=SUMIF(B3:B" & reportRow & ", ""Cash Out"", G3:G" & reportRow & ")"
+
+    reportSheet.Activate
+    MsgBox reportType & " report generated successfully!", vbInformation
+End Sub
+
+Sub GenerateDailyReport()
+    GenerateReport "Daily"
+End Sub
+Sub GenerateWeeklyReport()
+    GenerateReport "Weekly"
+End Sub
+Sub GenerateMonthlyReport()
+    GenerateReport "Monthly"
+End Sub
+
+Sub GenerateCategorySummary()
+    Dim dataSheet As Worksheet, reportSheet As Worksheet
+    Dim pvtCache As PivotCache, pvt As PivotTable
+
+    Set dataSheet = ThisWorkbook.Sheets("Data")
+    Set reportSheet = ThisWorkbook.Sheets("Reports")
+    reportSheet.Cells.ClearContents
+    reportSheet.Cells(1, 1).Value = "Category Summary Report"
+
+    On Error Resume Next
+    Set pvtCache = ThisWorkbook.PivotCaches.Create(SourceType:=xlDatabase, SourceData:=dataSheet.Range("A1:H" & dataSheet.Cells(dataSheet.Rows.Count, "A").End(xlUp).Row))
+    Set pvt = pvtCache.CreatePivotTable(TableDestination:=reportSheet.Cells(3, 1), TableName:="CategorySummary")
+    If Err.Number <> 0 Then
+        MsgBox "Could not generate category summary. No data available.", vbExclamation
+        Exit Sub
+    End If
+    On Error GoTo 0
+
+    With pvt.PivotFields("Category")
+        .Orientation = xlRowField
+        .Position = 1
+    End With
+    With pvt.PivotFields("Amount")
+        .Orientation = xlDataField
+        .Function = xlSum
+        .NumberFormat = "#,##0.00"
+    End With
+
+    reportSheet.Activate
+    MsgBox "Category Summary report generated successfully!", vbInformation
+End Sub
+
+'--- MODULE: Module_Security ---
+Sub HideDataSheet()
+    ThisWorkbook.Sheets("Data").Visible = xlSheetVeryHidden
+    ThisWorkbook.Sheets("Dashboard").Activate
+End Sub
